@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "循期 · 订阅手账",
+  "short_name": "循期",
+  "description": "记录订阅、查看扣款和管理本机账本。",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f2f6",
+  "theme_color": "#f1f2f6",
+  "icons": [
+    {"src": "./app-icons/folio-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "./app-icons/folio-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
