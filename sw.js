@@ -1,7 +1,7 @@
 /* Generated at release time. Only app files are cached; the ledger lives in local storage. */
 'use strict';
 
-const version = 'd4a763b3bbfd29e4';
+const version = '895402176068f537';
 const prefix = 'xunqi-offline-';
 const name = prefix + version;
 const base = new URL(self.registration.scope);
@@ -16,8 +16,7 @@ let filling;
 
 async function prepare() {
   const cache = await caches.open(name);
-  const cached = await Promise.all([home, ...files].map(url => cache.match(url)));
-  if (cached.every(Boolean)) return true;
+  if (await cache.match(home)) return true;
   if (!filling) {
     filling = (async () => {
       const bundle = await fetch(local('app-offline.html'), {cache:'reload'});
@@ -25,16 +24,6 @@ async function prepare() {
       if (!isBundle(bundle)) throw new Error('Missing offline bundle');
       const html = await bundle.text();
       if (!html.includes(marker)) throw new Error('Mismatched offline bundle');
-      const icons = await Promise.all([...files].map(async url => {
-        const response = await fetch(url, {cache:'reload'});
-        const type = response.headers.get('Content-Type') || '';
-        if (!response.ok || (url.endsWith('.png') && !type.startsWith('image/png')) ||
-            (url.endsWith('.webmanifest') && !type.includes('json') && !type.includes('manifest'))) {
-          throw new Error('Missing app asset');
-        }
-        return [url, response];
-      }));
-      await Promise.all(icons.map(([url,response])=>cache.put(url,response)));
       // Static hosting may redirect .html aliases. A navigation cannot use
       // a redirected cached response, so store the validated HTML as a page.
       await cache.put(home,new Response(html,{headers:{
@@ -57,24 +46,29 @@ self.addEventListener('activate', event=>event.waitUntil((async()=>{
 self.addEventListener('message', event=>{
   if (event.data?.type!=='folio:offline' || !event.ports[0]) return;
   event.waitUntil(prepare().then(
-    ()=>event.ports[0].postMessage({ready:true}),
+    ()=>event.ports[0].postMessage({ready:true,version}),
     ()=>event.ports[0].postMessage({ready:false})
   ));
 });
 
 async function navigate(request) {
-  const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(),3000);
+  // Start from disk, including a cold Home Screen launch. Service-worker
+  // registration handles releases independently of the navigation request.
+  const installed = await caches.match(home,{cacheName:name}) || await caches.match(home);
+  if (installed) return installed;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),3000);
   try {
-    const live = await fetch(request,{signal:controller.signal,cache:'no-store'});
-    if (isBundle(live) && (await live.clone().text()).includes('<meta name="folio-build" content=')) return live;
+    const live=await fetch(request,{signal:controller.signal,cache:'no-store'});
+    if (isBundle(live) && (await live.clone().text()).includes('<meta name="folio-build" content=')) {
+      return live;
+    }
   } catch {
-    // Flight mode and captive connections fall back to the same installed release.
-  } finally {
-    clearTimeout(timer);
-  }
-  return await caches.match(home, {cacheName:name}) || await caches.match(home) ||
-    new Response('循期尚未准备好离线使用。连接网络后打开一次循期再试。', {status:503, headers:{'Content-Type':'text/plain; charset=utf-8'}});
+    // If iOS evicted the offline snapshot, show an explicit recovery message.
+  } finally {clearTimeout(timer);}
+  return new Response('循期需要联网准备离线资源。请联网打开主屏幕上的循期，等待「设置 → 离线使用」显示已就绪。', {
+    status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}
+  });
 }
 
 self.addEventListener('fetch', event=>{
@@ -85,6 +79,13 @@ self.addEventListener('fetch', event=>{
   if (request.mode==='navigate' && [base.pathname,base.pathname+'index.html'].includes(url.pathname)) {
     event.respondWith(navigate(request));
   } else if (files.has(url.href)) {
-    event.respondWith((async()=>await caches.match(url.href,{cacheName:name}) || fetch(request))());
+    event.respondWith((async()=>{
+      const cache=await caches.open(name);
+      const installed=await cache.match(url.href);
+      if(installed)return installed;
+      const response=await fetch(request);
+      if(response.ok)await cache.put(url.href,response.clone()).catch(()=>{});
+      return response;
+    })());
   }
 });
